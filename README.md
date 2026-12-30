@@ -18,7 +18,7 @@ one request the Worker therefore
 ## Use
 
 ```sh
-export CRATE_STARTER_URL=https://crate-starter.jdx.dev
+export CRATE_STARTER_URL=https://crate-starter.EXAMPLE.com   # the address of your Worker
 export CRATE_STARTER_SECRET=...   # the shared secret
 
 bin/new-crate my-crate --repo OWNER/NAME --workflow release.yml --dry-run
@@ -137,7 +137,7 @@ in, run `npx wrangler login` first.
 **3. Read the code and deploy it.** Read `src/worker.js` and `wrangler.json`:
 nothing else is uploaded. In your own copy, change the address in `routes` to a
 domain in your Cloudflare account, or remove `routes` and set `workers_dev` to
-`true` to get a `workers.dev` address. Then run:
+`true` to get a `workers.dev` address, and commit that. Then run:
 
 ```sh
 ./deploy
