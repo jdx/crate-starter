@@ -1,6 +1,6 @@
 #!/bin/sh
 # Deploys exactly the current commit, after showing what changed since the last
-# deploy from this computer. Run it only on the laptop that is signed in.
+# deploy from this computer. See the README for where to run it.
 set -eu
 cd "$(dirname "$0")"
 
