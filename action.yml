@@ -1,0 +1,20 @@
+name: crate-starter
+description: Create a new crate on crates.io and set up trusted publishing for it
+inputs:
+  url:
+    description: The address of your crate-starter Worker
+    required: true
+  name:
+    description: The name of the new crate
+    required: true
+  workflow:
+    description: The file name of the workflow that will publish the crate, such as release.yml
+    required: true
+  environment:
+    description: The GitHub environment that the publishing workflow uses, if any
+  dry-run:
+    description: Check everything, but change nothing
+    default: "false"
+runs:
+  using: node24
+  main: action.js

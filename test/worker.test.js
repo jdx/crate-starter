@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { secret, setup, wanted } from "./setup.js";
+import { makeToken, setup, stranger, wanted } from "./setup.js";
 
 const fullRun = ["publish", "add", "patch"];
 
@@ -44,13 +45,6 @@ test("refuses a crate that exists, in any spelling", async (t) => {
 test("refuses bad requests before calling crates.io", async (t) => {
   const { fake, send } = await setup(t);
   const cases = [
-    [403, { repository: "bad-owner/repo" }],
-    [403, { repository: "good-owner-2/repo" }],
-    [400, { repository: "good-owner" }],
-    [400, { repository: "good-owner/a/b" }],
-    [400, { repository: "good-owner/.." }],
-    [400, { repository: 'good-owner/a"b' }],
-    [400, { repository: "good-owner/repo\n" }],
     [400, { name: "" }],
     [400, { name: "1abc" }],
     [400, { name: "_abc" }],
@@ -66,6 +60,7 @@ test("refuses bad requests before calling crates.io", async (t) => {
     [400, { environment: 'a"b' }],
     [400, { dry_run: "yes" }],
     [400, { token: "x" }],
+    [400, { repository: "good-owner/other" }],
   ];
   for (const [status, change] of cases) {
     const answer = await send({ ...wanted, ...change });
@@ -77,15 +72,91 @@ test("refuses bad requests before calling crates.io", async (t) => {
 });
 
 test("accepts any allowed owner, upper or lower case", async (t) => {
-  const { send } = await setup(t);
-  assert.equal((await send({ ...wanted, repository: "OTHER-owner/repo" })).status, 200);
+  const { fake, send } = await setup(t);
+  assert.equal((await send(wanted, { claims: { repository: "OTHER-owner/repo" } })).status, 200);
+  assert.equal(fake.crates.get("new-crate").configs[0].repository_owner, "OTHER-owner");
 });
 
-test("needs the secret and has no other request", async (t) => {
+test("refuses other repositories", async (t) => {
   const { fake, send } = await setup(t);
-  for (const authorization of [null, "", secret, "Bearer ", "Bearer wrong", `Bearer ${secret}x`]) {
+  for (const repository of [
+    "bad-owner/repo",
+    "good-owner-2/repo",
+    "good-owner",
+    "good-owner/a/b",
+    "good-owner/..",
+    'good-owner/a"b',
+    "good-owner/repo\n",
+    null,
+  ]) {
+    assert.equal((await send(wanted, { claims: { repository } })).status, 403, repository);
+  }
+  assert.deepEqual(fake.calls, []);
+});
+
+test("needs a valid token from GitHub", async (t) => {
+  const { fake, send, url } = await setup(t);
+  const now = Math.floor(Date.now() / 1000);
+  const aud = url.origin;
+  const good = makeToken({ aud });
+  const [header, payload, signature] = good.split(".");
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const otherPayload = encode({ ...JSON.parse(Buffer.from(payload, "base64url")), repository: "good-owner/other" });
+  const tokens = {
+    empty: "",
+    nonsense: "wrong",
+    "not JSON": "a.b.c",
+    "without a signature": `${header}.${payload}.`,
+    "algorithm none": `${encode({ alg: "none", kid: "test-key" })}.${payload}.`,
+    "algorithm none with a signature": makeToken({ aud }, { header: { alg: "none" } }),
+    "another algorithm": makeToken({ aud }, { header: { alg: "HS256" } }),
+    "changed claims": `${header}.${otherPayload}.${signature}`,
+    "signed by somebody else": makeToken({ aud }, { key: stranger.privateKey }),
+    "a key that it brings along": makeToken(
+      { aud },
+      { key: stranger.privateKey, header: { jwk: stranger.publicKey.export({ format: "jwk" }) } },
+    ),
+    "an unknown key": makeToken({ aud }, { header: { kid: "other" } }),
+    "no key": makeToken({ aud }, { header: { kid: undefined } }),
+    "another issuer": makeToken({ aud, iss: "https://token.actions.githubusercontent.com.example.com" }),
+    "another address": makeToken({ aud: "https://example.com" }),
+    "no address": makeToken({}),
+    "a list of addresses": makeToken({ aud: [aud, "https://example.com"] }),
+    expired: makeToken({ aud, exp: now - 120 }),
+    "no end": makeToken({ aud, exp: undefined }),
+    "not valid yet": makeToken({ aud, nbf: now + 120 }),
+    "no start": makeToken({ aud, nbf: undefined }),
+  };
+  for (const [what, token] of Object.entries(tokens)) {
+    assert.equal((await send(wanted, { authorization: `Bearer ${token}` })).status, 401, what);
+  }
+  for (const authorization of [null, good, `Basic ${good}`]) {
     assert.equal((await send(wanted, { authorization })).status, 401);
   }
+  assert.deepEqual(fake.calls, []);
+  assert.equal((await send(wanted, { authorization: `Bearer ${good}` })).status, 200);
+});
+
+test("needs a workflow that was started by hand", async (t) => {
+  const { fake, send } = await setup(t);
+  for (const event_name of ["push", "pull_request", "pull_request_target", "issue_comment", "dynamic", undefined]) {
+    assert.equal((await send(wanted, { claims: { event_name } })).status, 403, event_name);
+  }
+  assert.deepEqual(fake.calls, []);
+});
+
+test("refuses everything while GitHub's keys can't be read", async (t) => {
+  const { fake, jwks, send } = await setup(t);
+  const { json } = jwks;
+  for (const answer of [{ status: 500, json }, { status: 200, json: {} }, { status: 200, json: null }]) {
+    Object.assign(jwks, answer);
+    assert.equal((await send(wanted)).status, 502);
+  }
+  assert.deepEqual(fake.calls, []);
+});
+
+test("has no other request", async (t) => {
+  const { fake, send } = await setup(t);
   assert.equal((await send(wanted, { path: "/other" })).status, 404);
   assert.equal((await send(wanted, { method: "GET" })).status, 404);
   assert.equal((await send(wanted, { method: "DELETE" })).status, 404);
@@ -94,16 +165,13 @@ test("needs the secret and has no other request", async (t) => {
 
 test("refuses everything until it is set up", async (t) => {
   for (const settings of [
-    { AGENT_SECRET: "" },
-    { AGENT_SECRET: "too-short" },
     { ALLOWED_OWNERS: " " },
     { CRATES_IO_TOKEN: "" },
     { DAILY_LIMIT: "" },
     { DAILY_LIMIT: "many" },
   ]) {
     const { fake, send } = await setup(t, { settings });
-    const authorization = `Bearer ${settings.AGENT_SECRET ?? secret}`;
-    assert.equal((await send(wanted, { authorization })).status, 500, JSON.stringify(settings));
+    assert.equal((await send(wanted)).status, 500, JSON.stringify(settings));
     assert.deepEqual(fake.calls, []);
   }
 });
@@ -187,9 +255,10 @@ test("doesn't finish a half-done crate with other values", async (t) => {
   fake.failures.add = "refuse";
   await send(wanted);
   const before = [...fake.changes];
-  for (const change of [{ repository: "good-owner/other" }, { workflow: "x.yml" }, { environment: "x" }]) {
+  for (const change of [{ workflow: "x.yml" }, { environment: "x" }]) {
     assert.equal((await send({ ...wanted, ...change })).status, 409);
   }
+  assert.equal((await send(wanted, { claims: { repository: "good-owner/other" } })).status, 409);
   assert.deepEqual(fake.changes, before);
 });
 
@@ -269,28 +338,45 @@ test("runs one request at a time", async (t) => {
   assert.deepEqual(fake.changes, fullRun);
 });
 
-test("the new-crate command", async (t) => {
+test("the GitHub action", async (t) => {
   const { fake, url } = await setup(t);
-  const run = (args, env = {}) =>
-    promisify(execFile)(new URL("../bin/new-crate", import.meta.url).pathname, args, {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, CRATE_STARTER_URL: url.href, CRATE_STARTER_SECRET: secret, ...env },
+  // Stands in for the part of GitHub that hands out tokens to a job.
+  const github = createServer((request, response) => {
+    const { pathname, searchParams } = new URL(request.url, "http://localhost");
+    const okay = pathname === "/token" && searchParams.get("v") === "1" && request.headers.authorization === "Bearer job";
+    response.writeHead(okay ? 200 : 403);
+    response.end(JSON.stringify(okay ? { value: makeToken({ aud: searchParams.get("audience") }) } : {}));
+  });
+  await new Promise((resolve) => github.listen(0, "127.0.0.1", resolve));
+  t.after(() => github.close());
+
+  const inputs = { URL: url.href, NAME: "new-crate", WORKFLOW: "release.yml", ENVIRONMENT: "", "DRY-RUN": "false" };
+  const job = {
+    ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${github.address().port}/token?v=1`,
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "job",
+  };
+  const run = (changes = {}, env = job) => {
+    const given = Object.entries({ ...inputs, ...changes }).map(([name, value]) => [`INPUT_${name}`, value]);
+    return promisify(execFile)(process.execPath, [new URL("../action.js", import.meta.url).pathname], {
+      env: { PATH: process.env.PATH, ...env, ...Object.fromEntries(given) },
     }).then(
       ({ stdout }) => ({ code: 0, output: stdout }),
       ({ code, stderr }) => ({ code, output: stderr }),
     );
-  const args = ["new-crate", "--repo", "good-owner/repo", "--workflow", "release.yml"];
+  };
 
-  assert.match((await run([...args, "--dry-run"])).output, /^dry run: would create/);
+  assert.match((await run({ "DRY-RUN": "true" })).output, /^dry run: would create/);
+  assert.match((await run({ URL: "http://example.com" })).output, /^::error::url must start/);
+  assert.match((await run({ "DRY-RUN": "yes" })).output, /^::error::dry-run must be/);
+  assert.match((await run({}, {})).output, /^::error::the job needs `permissions: id-token: write`/);
+  assert.match((await run({}, { ...job, ACTIONS_ID_TOKEN_REQUEST_TOKEN: "x" })).output, /^::error::no token from GitHub/);
+  assert.match((await run({ NAME: "a b" })).output, /^::error::invalid crate name/);
   assert.deepEqual(fake.changes, []);
-  assert.deepEqual(await run([...args, "--environment", "release"]), {
+  assert.deepEqual(await run({ ENVIRONMENT: "release" }), {
     code: 0,
     output: "created this crate: https://crates.io/crates/new-crate\n",
   });
-  assert.equal(fake.crates.get("new-crate").configs[0].environment, "release");
-  assert.deepEqual(await run(args, { CRATE_STARTER_SECRET: "wrong" }), {
-    code: 1,
-    output: "error: wrong or missing secret\n",
-  });
-  assert.equal((await run(["new-crate"])).code, 2);
-  assert.equal((await run(args, { CRATE_STARTER_URL: "http://example.com" })).code, 2);
+  const [config] = fake.crates.get("new-crate").configs;
+  assert.equal(config.environment, "release");
+  assert.equal(config.repository_name, "some.repo");
 });
