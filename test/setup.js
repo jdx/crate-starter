@@ -27,6 +27,7 @@ export function makeToken(claims, { key = github.privateKey, header = {} } = {})
       nbf: now - 10,
       exp: now + 300,
       event_name: "workflow_dispatch",
+      actor: "somebody",
       repository: "good-owner/some.repo",
       ...claims,
     }),

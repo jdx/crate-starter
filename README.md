@@ -68,7 +68,8 @@ near.
 - A request without a valid token from GitHub Actions that was made for the address of
   this Worker.
 - A repository whose owner isn't in `ALLOWED_OWNERS`.
-- A workflow that wasn't started by hand (`workflow_dispatch`).
+- A workflow that wasn't started by hand (`workflow_dispatch`), or that a bot started,
+  such as another workflow.
 - Invalid names, and more than `DAILY_LIMIT` new crates in 24 hours.
 
 It finishes a half-done crate only if it started that crate itself, the request
