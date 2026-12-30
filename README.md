@@ -84,8 +84,8 @@ The Worker can share its Cloudflare account with others if all of this is true:
   [Cloudflare's documentation](https://developers.cloudflare.com/workers/authorization/workers/).
 - **No other API token** can edit this Worker, whatever it was made for. That counts
   for your own tokens and for the account's, for tokens that can edit all Workers
-  and for tokens whose **Specified Workers** include this one. A token that can create
-  API tokens counts too, since it can make one that edits this Worker.
+  and for tokens whose **Specified Workers** include this one. A token that can hand
+  out access counts too, because it can manage API tokens or members of the account.
 - **No Global API Key** is stored on a computer that agents use or in GitHub. It can
   do everything that you can, and it can't be scoped.
 - **No other member** of the account can edit this Worker, or manage members or API
@@ -110,7 +110,8 @@ everything in [the list above](#who-can-reach-the-token) true:
   [the account's](https://dash.cloudflare.com/?to=/:account/api-tokens). Revoke or
   scope every token that can edit all Workers. If this Worker exists already, do the
   same with every token whose **Specified Workers** include it.
-- On the same two pages, revoke every token that can create or edit API tokens.
+- On the same two pages, revoke every token that can hand out access: that can create
+  or edit API tokens, or add or change members.
 - If your Global API Key is stored where agents or GitHub workflows can read it,
   remove it there and change it in your Cloudflare profile.
 
@@ -216,8 +217,11 @@ all the stored settings may have been replaced, so do this in order:
 
 1. If a crates.io token was stored, revoke it at <https://crates.io/settings/tokens>.
    Look at the trusted publishers of your crates and remove any that you don't know.
-2. Revoke the key, or change the password and end all sessions. Then check the
-   account's members and make [the list](#who-can-reach-the-token) true again.
+2. Shut out whoever had access. Revoke the API token that leaked. If it was the Global
+   API Key, change that key: a new password doesn't make the old key invalid. If the
+   account was taken over, change the password, end all sessions and change the Global
+   API Key too. Then check the account's members and API tokens for any that you don't
+   know, and make [the list](#who-can-reach-the-token) true again.
 3. Run `./deploy`, so that the code is yours again.
 4. Only then store all three settings again, as in steps 4 and 5 of the setup: a new
    `CRATES_IO_TOKEN`, a new `AGENT_SECRET` and `ALLOWED_OWNERS`.
