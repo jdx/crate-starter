@@ -1,0 +1,42 @@
+#!/bin/sh
+# Deploys exactly the current commit, after showing what changed since the last
+# deploy from this computer. Run it only on the laptop that is signed in.
+set -eu
+cd "$(dirname "$0")"
+
+refuse_changes() {
+  if [ -n "$(git status --porcelain)" ]; then
+    git status --short
+    echo "Refusing to deploy: there are uncommitted changes." >&2
+    exit 1
+  fi
+}
+
+refuse_changes
+commit=$(git rev-parse HEAD)
+short=$(git rev-parse --short=10 HEAD)
+
+if last=$(git rev-parse --verify --quiet refs/deployed/last); then
+  echo "Changes since the last deploy from this computer:"
+  git --no-pager diff --stat "$last" "$commit"
+  echo
+  echo "Read them with: git diff $(git rev-parse --short=10 "$last") $short"
+else
+  echo "This is the first deploy from this computer. Read src/worker.js and wrangler.json first."
+fi
+echo
+echo "About to deploy this commit:"
+git --no-pager log -1 --format='  %H%n  %an, %ad%n  %s' "$commit"
+echo
+printf 'Type %s to deploy it: ' "$short"
+read -r answer
+[ "$answer" = "$short" ] || { echo "Not deployed." >&2; exit 1; }
+
+# Installs only what the lockfile names, and runs no install scripts.
+npm ci --ignore-scripts --no-audit --no-fund
+refuse_changes
+[ "$(git rev-parse HEAD)" = "$commit" ] || { echo "The commit changed meanwhile." >&2; exit 1; }
+
+./node_modules/.bin/wrangler deploy --strict --tag "$short" --message "commit $commit"
+git update-ref refs/deployed/last "$commit"
+echo "Deployed $commit"

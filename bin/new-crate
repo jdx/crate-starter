@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// Asks the crate-starter Worker for a new crate. Needs only Node.
+
+import { parseArgs } from "node:util";
+
+const usage = `Create a new crate on crates.io and set up trusted publishing for it.
+
+Usage: new-crate NAME --repo OWNER/NAME --workflow FILE [--environment NAME] [--dry-run]
+
+  --repo         the GitHub repository that will publish the crate
+  --workflow     the file name of the publishing workflow, such as release.yml
+  --environment  the GitHub environment that the workflow uses, if any
+  --dry-run      check everything, but change nothing
+
+If it stops halfway, run the same command again: it goes on where it stopped.
+
+CRATE_STARTER_URL and CRATE_STARTER_SECRET must be set.`;
+
+function stop(message, code = 1) {
+  console.error(message);
+  process.exit(code);
+}
+
+let args;
+try {
+  args = parseArgs({
+    allowPositionals: true,
+    options: {
+      repo: { type: "string" },
+      workflow: { type: "string" },
+      environment: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+} catch (error) {
+  stop(`${error.message}\n\n${usage}`, 2);
+}
+const { values, positionals } = args;
+if (values.help) {
+  console.log(usage);
+  process.exit(0);
+}
+if (positionals.length !== 1 || !values.repo || !values.workflow) stop(usage, 2);
+
+const { CRATE_STARTER_URL, CRATE_STARTER_SECRET } = process.env;
+if (!CRATE_STARTER_URL || !CRATE_STARTER_SECRET) {
+  stop("CRATE_STARTER_URL and CRATE_STARTER_SECRET must be set", 2);
+}
+const url = URL.parse("/crates", CRATE_STARTER_URL);
+const isLocal = url?.hostname === "127.0.0.1"; // for tests
+if (url?.protocol !== "https:" && !isLocal) stop("CRATE_STARTER_URL must start with https://", 2);
+
+try {
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { Authorization: `Bearer ${CRATE_STARTER_SECRET}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: positionals[0],
+      repository: values.repo,
+      workflow: values.workflow,
+      environment: values.environment ?? null,
+      dry_run: values["dry-run"],
+    }),
+  });
+  const answer = await response.json();
+  if (!response.ok) stop(`error: ${answer.error}`);
+  console.log(`${answer.message}: ${answer.url}`);
+} catch (error) {
+  stop(`error: no usable answer from the Worker (${error.cause?.code ?? error.message}). Run the same command again.`);
+}

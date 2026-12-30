@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "crate-starter",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "no_bundle": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false }
+  },
+  "vars": { "DAILY_LIMIT": "5" },
+  "durable_objects": {
+    "bindings": [{ "name": "STARTER", "class_name": "Starter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Starter"] }]
+}
