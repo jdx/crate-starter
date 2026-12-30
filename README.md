@@ -4,9 +4,10 @@ A small Cloudflare Worker that creates a new crate on crates.io and sets up
 trusted publishing for it. Computers that run coding agents then need no
 crates.io token.
 
-> **Give agents only read access to Cloudflare before you store the crates.io
-> token.** Anyone who can change Workers in the account could replace this Worker
-> and misuse the token. See [Who can reach the token](#who-can-reach-the-token).
+> **Limit who can edit this Worker before you store the crates.io token.** Agents
+> get only read access to Cloudflare, and deploy keys only their own Worker. Anyone
+> who can edit this Worker could replace it and misuse the token. See
+> [Who can reach the token](#who-can-reach-the-token).
 
 crates.io only lets you set up trusted publishing for a crate that exists. For
 one request the Worker therefore
@@ -65,18 +66,17 @@ Without `publish-update`, crates.io itself refuses a new version of a crate that
 exists. But `trusted-publishing` counts for all your crates: somebody with this
 token could add their own repository as a publisher of any of them. crates.io
 can't limit a token to crates that don't exist yet. That is why the token lives
-only in this Worker, and why agents must not be able to change the Worker.
+only in this Worker, and why nothing but the trusted laptop may be able to change the Worker.
 
 ## Who can reach the token
 
 Cloudflare doesn't show a stored secret again, but the Worker's code can read it.
-So whoever can replace the code can get the token. Cloudflare's documentation
-describes no way to limit the permission to edit Workers to a single Worker
-(checked in December 2026). Any key that can deploy another Worker in this account
-must therefore be treated as able to replace this one.
+So whoever can replace the code can get the token. That includes every key that can
+edit all Workers in the account, even if it is only meant to deploy another one.
 
 This Worker shares its Cloudflare account with others. The setup relies on one
-trusted laptop and on agents that can only read:
+trusted laptop, on agents that can only read, and on deploy keys that reach only
+their own Worker:
 
 - **The trusted laptop** may stay signed in to Cloudflare with write access. It is
   used for few things. Anything that runs there, an agent included, can replace
@@ -85,25 +85,27 @@ trusted laptop and on agents that can only read:
   read-only credentials. Those computers have no `cf` or `wrangler` sign-in, no
   Cloudflare API token or Global API Key, and no browser that agents can control
   and that is signed in to Cloudflare.
+- **Keys that deploy other Workers**, such as those in the secrets of GitHub
+  repositories, are account API tokens with the scope **Specified Workers** and the
+  role `Editor`, for only the Workers that they deploy. See
+  [Cloudflare's documentation](https://developers.cloudflare.com/workers/authorization/workers/).
+  Replace older tokens that can edit all Workers, and revoke them.
 
-Keep it that way for as long as the token is stored. If agents need write access
-later, revoke the crates.io token first.
+Keep it that way for as long as the token is stored. If agents or a deploy key need
+write access to all Workers later, revoke the crates.io token first. A key that
+creates new Workers needs that access, so create them from the trusted laptop and
+give the deploy key access afterwards.
 
-**The risk that remains:** keys that deploy other Workers in this account, such as
-those in the secrets of GitHub repositories, can replace this Worker too. The same
-goes for anyone, or any agent, that can get a workflow to run with such a key, and
-for other members of the account who can edit Workers or manage members or tokens.
-Read-only credentials for the connector don't change that. To keep the risk small,
-put those keys in GitHub environments that only a protected branch can use, and
-remove the permission to edit Workers from keys that don't need it.
+Other members of the account who can edit this Worker, or manage members or API
+tokens, can reach the token too.
 
 ## Set it up
 
 Do this on the trusted laptop. You need Git and Node 22.19 or later. Don't set up
 automatic deploys, and don't store a Cloudflare token for this Worker in GitHub.
 
-**1. Make agents read-only.** Go through
-[the list above](#who-can-reach-the-token) before you store the crates.io token in
+**1. Limit the access.** Make agents read-only and scope the deploy keys, as in
+[the list above](#who-can-reach-the-token), before you store the crates.io token in
 step 5.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
@@ -196,7 +198,7 @@ know. crates.io also sends an email for every publisher that is added. At the en
 make a new token as in step 4 and store it with
 `npx wrangler secret put CRATES_IO_TOKEN`.
 
-**A key that can edit Workers in this account, or the account itself:** treat the
+**A key that can edit this Worker, or the account itself:** treat the
 crates.io token as leaked and revoke it first. Then revoke the key, or change the
 password and end all sessions. Check the account's members and API tokens, run
 `./deploy` again from the laptop, and only then store new secrets.
