@@ -85,7 +85,7 @@ The Worker can share its Cloudflare account with others if all of this is true:
 - **No other API token** can edit this Worker, whatever it was made for. That counts
   for your own tokens and for the account's, for tokens that can edit all Workers
   and for tokens whose **Specified Workers** include this one. A token that can hand
-  out access counts too, because it can manage API tokens or members of the account.
+  out access counts too, because it can manage API tokens, members or user groups.
 - **No Global API Key** is stored on a computer that agents use or in GitHub. It can
   do everything that you can, and it can't be scoped.
 - **No other member** of the account can edit this Worker, or manage members or API
@@ -110,8 +110,10 @@ everything in [the list above](#who-can-reach-the-token) true:
   [the account's](https://dash.cloudflare.com/?to=/:account/api-tokens). Revoke or
   scope every token that can edit all Workers. If this Worker exists already, do the
   same with every token whose **Specified Workers** include it.
-- On the same two pages, revoke every token that can hand out access: that can create
-  or edit API tokens, or add or change members.
+- On the same two pages, revoke every token that can hand out access. Those have one of
+  these permissions with `Edit` or `Write`: **API Tokens**, **Account API Tokens** or
+  **Account Settings**. **SCIM Provisioning** counts too. The last two can change the
+  account's members and user groups, and what they may edit.
 - If your Global API Key is stored where agents or GitHub workflows can read it,
   remove it there and change it in your Cloudflare profile.
 
