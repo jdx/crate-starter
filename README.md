@@ -112,8 +112,10 @@ everything in [the list above](#who-can-reach-the-token) true:
 - If your Global API Key is stored where agents or GitHub workflows can read it,
   remove it there and change it in your Cloudflare profile.
 
-If something could edit this Worker after it was deployed, run `./deploy` again once
-the access is limited, and only then store the token.
+If something could edit this Worker after it was deployed, limit the access and run
+`./deploy` again before you store the token. If the token was stored already, treat it
+as leaked: follow [Replace a leaked secret](#replace-a-leaked-secret), because a new
+deploy doesn't make the old token safe.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
