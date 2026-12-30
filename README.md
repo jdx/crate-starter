@@ -4,9 +4,9 @@ A small Cloudflare Worker that creates a new crate on crates.io and sets up
 trusted publishing for it. Computers that run coding agents then need no
 crates.io token.
 
-> **Limit who can edit this Worker before you store the crates.io token.** Anyone who
-> can edit it could replace it and misuse the token. See
-> [Who can reach the token](#who-can-reach-the-token).
+> **Limit who can edit this Worker before you deploy it.** Anyone who can edit it
+> could replace it, even before the crates.io token is stored, and then misuse the
+> token. See [Who can reach the token](#who-can-reach-the-token).
 
 crates.io only lets you set up trusted publishing for a crate that exists. For
 one request the Worker therefore
@@ -82,8 +82,11 @@ The Worker can share its Cloudflare account with others if all of this is true:
   repositories, are account API tokens with the scope **Specified Workers** and the
   role `Editor`, for only the Workers that they deploy. See
   [Cloudflare's documentation](https://developers.cloudflare.com/workers/authorization/workers/).
-- **No other API token** can edit all Workers, whatever it was made for. That counts
-  for your own tokens and for the account's.
+- **No other API token** can edit this Worker, whatever it was made for. That counts
+  for your own tokens and for the account's, for tokens that can edit all Workers
+  and for tokens whose **Specified Workers** include this one.
+- **No Global API Key** is stored on a computer that agents use or in GitHub. It can
+  do everything that you can, and it can't be scoped.
 - **No other member** of the account can edit this Worker, or manage members or API
   tokens.
 
@@ -98,11 +101,19 @@ Do this on a computer that you trust with write access to your Cloudflare accoun
 You need Git and Node 22.19 or later. Don't set up automatic deploys, and don't store
 a Cloudflare token for this Worker in GitHub.
 
-**1. Limit the access.** Do this before you store the crates.io token in step 5. Make
-everything in [the list above](#who-can-reach-the-token) true. For that, go through
-[your own API tokens](https://dash.cloudflare.com/profile/api-tokens) and
-[the account's](https://dash.cloudflare.com/?to=/:account/api-tokens), and revoke or
-scope every token that can edit all Workers.
+**1. Limit the access.** Do this before the deploy in step 3. Otherwise somebody could
+replace the code in between, and step 5 would give the token to their code. Make
+everything in [the list above](#who-can-reach-the-token) true:
+
+- Go through [your own API tokens](https://dash.cloudflare.com/profile/api-tokens) and
+  [the account's](https://dash.cloudflare.com/?to=/:account/api-tokens). Revoke or
+  scope every token that can edit all Workers. If this Worker exists already, do the
+  same with every token whose **Specified Workers** include it.
+- If your Global API Key is stored where agents or GitHub workflows can read it,
+  remove it there and change it in your Cloudflare profile.
+
+If something could edit this Worker after it was deployed, run `./deploy` again once
+the access is limited, and only then store the token.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
