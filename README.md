@@ -84,7 +84,8 @@ The Worker can share its Cloudflare account with others if all of this is true:
   [Cloudflare's documentation](https://developers.cloudflare.com/workers/authorization/workers/).
 - **No other API token** can edit this Worker, whatever it was made for. That counts
   for your own tokens and for the account's, for tokens that can edit all Workers
-  and for tokens whose **Specified Workers** include this one.
+  and for tokens whose **Specified Workers** include this one. A token that can create
+  API tokens counts too, since it can make one that edits this Worker.
 - **No Global API Key** is stored on a computer that agents use or in GitHub. It can
   do everything that you can, and it can't be scoped.
 - **No other member** of the account can edit this Worker, or manage members or API
@@ -109,13 +110,13 @@ everything in [the list above](#who-can-reach-the-token) true:
   [the account's](https://dash.cloudflare.com/?to=/:account/api-tokens). Revoke or
   scope every token that can edit all Workers. If this Worker exists already, do the
   same with every token whose **Specified Workers** include it.
+- On the same two pages, revoke every token that can create or edit API tokens.
 - If your Global API Key is stored where agents or GitHub workflows can read it,
   remove it there and change it in your Cloudflare profile.
 
-If something could edit this Worker after it was deployed, limit the access and run
-`./deploy` again before you store the token. If the token was stored already, treat it
-as leaked: follow [Replace a leaked secret](#replace-a-leaked-secret), because a new
-deploy doesn't make the old token safe.
+If something could edit this Worker after it was deployed, go through
+[Somebody could edit this Worker](#somebody-could-edit-this-worker) instead of storing
+the token right away.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
@@ -207,10 +208,19 @@ know. crates.io also sends an email for every publisher that is added. At the en
 make a new token as in step 4 and store it with
 `npx wrangler secret put CRATES_IO_TOKEN`.
 
-**A key that can edit this Worker, or the account itself:** treat the
-crates.io token as leaked and revoke it first. Then revoke the key, or change the
-password and end all sessions. Check the account's members and API tokens, run
-`./deploy` again, and only then store new secrets.
+### Somebody could edit this Worker
+
+This is the case when a key that can edit it leaked, when the account itself was
+taken over, or when the access wasn't limited before the first deploy. The code and
+all the stored settings may have been replaced, so do this in order:
+
+1. If a crates.io token was stored, revoke it at <https://crates.io/settings/tokens>.
+   Look at the trusted publishers of your crates and remove any that you don't know.
+2. Revoke the key, or change the password and end all sessions. Then check the
+   account's members and make [the list](#who-can-reach-the-token) true again.
+3. Run `./deploy`, so that the code is yours again.
+4. Only then store all three settings again, as in steps 4 and 5 of the setup: a new
+   `CRATES_IO_TOKEN`, a new `AGENT_SECRET` and `ALLOWED_OWNERS`.
 
 ## Settings and logs
 
