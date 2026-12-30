@@ -222,3 +222,7 @@ npm test
 They run the real Worker file in Cloudflare's local runtime against a fake
 crates.io, and check the generated `.crate` file with the real `cargo`. They need
 no account and create no crates.
+
+## License
+
+[MIT](LICENSE)
