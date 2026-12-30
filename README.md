@@ -4,10 +4,9 @@ A small Cloudflare Worker that creates a new crate on crates.io and sets up
 trusted publishing for it. Computers that run coding agents then need no
 crates.io token.
 
-> **Don't store the crates.io token before the Cloudflare account is locked
-> down.** Until then anyone who can change Workers in the account, agents
-> included, could replace this Worker and misuse the token. See
-> [Lock down the account first](#lock-down-the-account-first).
+> **Give agents only read access to Cloudflare before you store the crates.io
+> token.** Anyone who can change Workers in the account could replace this Worker
+> and misuse the token. See [Who can reach the token](#who-can-reach-the-token).
 
 crates.io only lets you set up trusted publishing for a crate that exists. For
 one request the Worker therefore
@@ -66,9 +65,9 @@ Without `publish-update`, crates.io itself refuses a new version of a crate that
 exists. But `trusted-publishing` counts for all your crates: somebody with this
 token could add their own repository as a publisher of any of them. crates.io
 can't limit a token to crates that don't exist yet. That is why the token lives
-only in this Worker, and why nobody but you may be able to change the Worker.
+only in this Worker, and why agents must not be able to change the Worker.
 
-## Lock down the account first
+## Who can reach the token
 
 Cloudflare doesn't show a stored secret again, but the Worker's code can read it.
 So whoever can replace the code can get the token. Cloudflare's documentation
@@ -76,29 +75,36 @@ describes no way to limit the permission to edit Workers to a single Worker
 (checked in December 2026). Any key that can deploy another Worker in this account
 must therefore be treated as able to replace this one.
 
-Before you go on, make sure that all of this is true:
+This Worker shares its Cloudflare account with others. The setup relies on one
+trusted laptop and on agents that can only read:
 
-- Agents have only read access to Cloudflare. This includes connectors, and
-  `wrangler` sign-ins and API tokens on the computers they use.
-- No browser that agents can control is signed in to Cloudflare.
-- No API token or deploy key outside your laptop can edit Workers in this account.
-  Look at your own API tokens, the account's API tokens and the secrets of GitHub
-  repositories. Remove the permission, or move those Workers to another account.
-- No Global API Key is stored on a computer that agents use or in GitHub.
-- No other member of the account can edit Workers, or manage members or API tokens.
+- **The trusted laptop** may stay signed in to Cloudflare with write access. It is
+  used for few things. Anything that runs there, an agent included, can replace
+  this Worker, so use agents there only for work that you would trust with that.
+- **Agents on all other computers** reach Cloudflare only through a connector with
+  read-only credentials. Those computers have no `cf` or `wrangler` sign-in, no
+  Cloudflare API token or Global API Key, and no browser that agents can control
+  and that is signed in to Cloudflare.
 
-This has to stay true for as long as the token is stored. If you later need a key
-that can edit Workers in this account, revoke the crates.io token first.
+Keep it that way for as long as the token is stored. If agents need write access
+later, revoke the crates.io token first.
+
+**The risk that remains:** keys that deploy other Workers in this account, such as
+those in the secrets of GitHub repositories, can replace this Worker too. The same
+goes for anyone, or any agent, that can get a workflow to run with such a key, and
+for other members of the account who can edit Workers or manage members or tokens.
+Read-only credentials for the connector don't change that. To keep the risk small,
+put those keys in GitHub environments that only a protected branch can use, and
+remove the permission to edit Workers from keys that don't need it.
 
 ## Set it up
 
-Do all of this by hand on a laptop where no agents run. You need Git and Node
-22.19 or later. Don't set up automatic deploys, and don't store a Cloudflare token
-for this Worker anywhere.
+Do this on the trusted laptop. You need Git and Node 22.19 or later. Don't set up
+automatic deploys, and don't store a Cloudflare token for this Worker in GitHub.
 
-**1. Check the lockdown.** Go through
-[the list above](#lock-down-the-account-first). Stop here if one point isn't true
-yet. Don't deploy early either: the code should come from you after the lockdown.
+**1. Make agents read-only.** Go through
+[the list above](#who-can-reach-the-token) before you store the crates.io token in
+step 5.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
@@ -107,14 +113,11 @@ npm ci --ignore-scripts
 ```
 
 ```sh
-npx wrangler login
-```
-
-```sh
 npx wrangler whoami
 ```
 
-The last command shows the account that the Worker goes to.
+The last command shows the account that the Worker goes to. If you aren't signed
+in, run `npx wrangler login` first.
 
 **3. Read the code and deploy it.** Read `src/worker.js` and `wrangler.json`:
 nothing else is uploaded. Then run:
@@ -161,7 +164,7 @@ this way a change to this repository can't change them:
 npx wrangler secret put ALLOWED_OWNERS
 ```
 
-**6. Try it.** On the computer with the agents, set `CRATE_STARTER_URL` and
+**6. Try it.** On a computer with agents, set `CRATE_STARTER_URL` and
 `CRATE_STARTER_SECRET`, then run this with a free name and a real repository. It
 changes nothing:
 
@@ -172,18 +175,11 @@ bin/new-crate some-free-name --repo OWNER/NAME --workflow release.yml --dry-run
 A dry run doesn't use the crates.io token. Only the first real crate shows that
 the token works.
 
-**7. Sign out.** This removes the Cloudflare sign-in from the laptop until the
-next deploy:
-
-```sh
-npx wrangler logout
-```
-
 ## Deploy a new version
 
-Pull, sign in with `npx wrangler login`, run `./deploy`, sign out. The script
-shows which files changed since the last deploy from this laptop and prints the
-command that shows the changes themselves. Read those before you confirm. If
+On the trusted laptop, pull and run `./deploy`. The script shows which files
+changed since the last deploy from this laptop and prints the command that shows
+the changes themselves. Read those before you confirm. If
 `package-lock.json` changed, look at that too: it decides which `wrangler` runs
 while you are signed in.
 
