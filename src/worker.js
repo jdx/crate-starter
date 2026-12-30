@@ -6,6 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const CRATES_IO = "https://crates.io/api/v1";
+const GITHUB = "https://token.actions.githubusercontent.com";
 const VERSION = "0.0.0";
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -23,13 +24,11 @@ export default {
   async fetch(request, env) {
     try {
       checkSetup(env);
-      if (!(await hasSecret(request, env.AGENT_SECRET))) {
-        throw new Refusal(401, "wrong or missing secret");
-      }
+      const repository = await callingRepository(request, env);
       if (request.method !== "POST" || new URL(request.url).pathname !== "/crates") {
         throw new Refusal(404, "the only request is POST /crates");
       }
-      const { dryRun, ...wanted } = parseRequest(await request.text(), env);
+      const { dryRun, ...wanted } = parseRequest(await request.text(), repository);
 
       // There is one Starter object, so all requests share one record.
       const starter = env.STARTER.get(env.STARTER.idFromName("starter"));
@@ -45,24 +44,77 @@ export default {
 function checkSetup(env) {
   const ready =
     env.CRATES_IO_TOKEN &&
-    env.AGENT_SECRET?.length >= 32 &&
     env.ALLOWED_OWNERS?.trim() &&
     Number(env.DAILY_LIMIT) > 0;
   if (!ready) throw new Refusal(500, "this Worker is not set up, see its README");
 }
 
-async function hasSecret(request, secret) {
-  // Comparing hashes keeps the lengths equal, which timingSafeEqual needs.
-  const given = await sha256(new TextEncoder().encode(request.headers.get("Authorization") ?? ""));
-  const right = await sha256(new TextEncoder().encode(`Bearer ${secret}`));
-  return crypto.subtle.timingSafeEqual(given, right);
+/**
+ * Returns the owner and name of the repository whose workflow sent the request.
+ * GitHub signs a token that says so. It is only good for the address it was
+ * made for, and for a few minutes.
+ */
+async function callingRepository(request, env) {
+  const token = /^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/.exec(request.headers.get("Authorization") ?? "");
+  if (!token) throw new Refusal(401, "a token from GitHub Actions is missing");
+  const [, header, payload, signature] = token;
+  let head, claims, signatureBytes;
+  try {
+    head = JSON.parse(new TextDecoder().decode(base64url(header)));
+    claims = JSON.parse(new TextDecoder().decode(base64url(payload)));
+    signatureBytes = base64url(signature);
+  } catch {
+    throw new Refusal(401, "the token is not valid");
+  }
+  // The key comes from GitHub, never from the token, and the algorithm is fixed.
+  const jwk = (await githubKeys()).find((key) => key.kid === head?.kid && key.kty === "RSA");
+  if (!jwk) throw new Refusal(401, "the token is not signed by GitHub");
+  const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+  const key = await crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e }, algorithm, false, ["verify"]);
+  const signed = new TextEncoder().encode(`${header}.${payload}`);
+  if (head.alg !== "RS256" || !(await crypto.subtle.verify(algorithm, key, signatureBytes, signed))) {
+    throw new Refusal(401, "the token is not signed by GitHub");
+  }
+
+  const now = Date.now() / 1000;
+  if (claims.iss !== GITHUB) throw new Refusal(401, "the token is not from GitHub Actions");
+  if (claims.aud !== new URL(request.url).origin) throw new Refusal(401, "the token was made for another address");
+  // The clocks may differ by a minute.
+  if (!(claims.exp > now - 60) || !(claims.nbf <= now + 60)) throw new Refusal(401, "the token is not valid now");
+  // Starting a workflow by hand needs write access to the repository.
+  if (claims.event_name !== "workflow_dispatch") {
+    throw new Refusal(403, "the workflow must be started by hand (workflow_dispatch)");
+  }
+  // These end up in URLs and in a Cargo.toml, like the fields of the request.
+  const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(claims.repository);
+  if (!match || match[2] === "." || match[2] === "..") throw new Refusal(403, "unexpected repository name");
+  const [, owner, repo] = match;
+  const allowed = env.ALLOWED_OWNERS.split(",").map((entry) => entry.trim().toLowerCase());
+  if (!allowed.includes(owner.toLowerCase())) {
+    throw new Refusal(403, `repositories of ${owner} are not allowed`);
+  }
+  return { owner, repo };
+}
+
+async function githubKeys() {
+  try {
+    const response = await fetch(`${GITHUB}/.well-known/jwks`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const { keys } = await response.json();
+    if (response.ok && Array.isArray(keys)) return keys;
+  } catch {
+    // Reported below.
+  }
+  throw new Refusal(502, "GitHub's keys can't be read, try again");
 }
 
 /**
  * Checks every field strictly. The values end up in URLs and in a Cargo.toml,
  * and none of the characters allowed here has a special meaning in either.
  */
-function parseRequest(text, env) {
+function parseRequest(text, { owner, repo }) {
   let input;
   try {
     input = JSON.parse(text);
@@ -72,7 +124,7 @@ function parseRequest(text, env) {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new Refusal(400, "the request must be a JSON object");
   }
-  const { name, repository, workflow, environment = null, dry_run = false, ...unknown } = input;
+  const { name, workflow, environment = null, dry_run = false, ...unknown } = input;
   if (Object.keys(unknown).length > 0) {
     throw new Refusal(400, `unknown field: ${Object.keys(unknown)[0]}`);
   }
@@ -81,11 +133,6 @@ function parseRequest(text, env) {
   if (!matches(name, /^[A-Za-z][A-Za-z0-9_-]{0,63}$/)) {
     throw new Refusal(400, "invalid crate name: use up to 64 letters, digits, - or _, starting with a letter");
   }
-  if (!matches(repository, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/)) {
-    throw new Refusal(400, "invalid repository: use owner/name");
-  }
-  const [owner, repo] = repository.split("/");
-  if (repo === "." || repo === "..") throw new Refusal(400, "invalid repository: use owner/name");
   if (!matches(workflow, /^[A-Za-z0-9_.-]{1,100}\.ya?ml$/)) {
     throw new Refusal(400, "invalid workflow: use only the file name, such as release.yml");
   }
@@ -93,11 +140,6 @@ function parseRequest(text, env) {
     throw new Refusal(400, "invalid environment: use letters, digits, -, _ or .");
   }
   if (typeof dry_run !== "boolean") throw new Refusal(400, "dry_run must be true or false");
-
-  const allowed = env.ALLOWED_OWNERS.split(",").map((entry) => entry.trim().toLowerCase());
-  if (!allowed.includes(owner.toLowerCase())) {
-    throw new Refusal(403, `repositories of ${owner} are not allowed`);
-  }
   return { name, owner, repo, workflow, environment, dryRun: dry_run };
 }
 
@@ -397,6 +439,10 @@ function concat(parts) {
     offset += part.length;
   }
   return all;
+}
+
+function base64url(text) {
+  return Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
 }
 
 function sha256(bytes) {

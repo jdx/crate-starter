@@ -1,8 +1,9 @@
 # crate-starter
 
 A small Cloudflare Worker that creates a new crate on crates.io and sets up
-trusted publishing for it. Computers that run coding agents then need no
-crates.io token.
+trusted publishing for it. A GitHub workflow asks for the crate and proves with
+GitHub's own token (OIDC) which repository it belongs to. So no repository and no
+computer needs a crates.io token or any other secret for it.
 
 > **Limit who can edit this Worker before you deploy it.** Anyone who can edit it
 > could replace it, even before the crates.io token is stored, and then misuse the
@@ -17,18 +18,45 @@ one request the Worker therefore
 
 ## Use
 
-```sh
-export CRATE_STARTER_URL=https://crate-starter.EXAMPLE.com   # the address of your Worker
-export CRATE_STARTER_SECRET=...   # the shared secret
+Add this workflow to the default branch of the repository that will publish the
+crate. Replace the address, the commit and the last two lines with yours:
 
-bin/new-crate my-crate --repo OWNER/NAME --workflow release.yml --dry-run
-bin/new-crate my-crate --repo OWNER/NAME --workflow release.yml
+```yaml
+name: new crate
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: The name of the new crate
+        required: true
+      dry-run:
+        description: Check everything, but change nothing
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  new-crate:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # shows crate-starter which repository this is
+    steps:
+      - uses: jdx/crate-starter@COMMIT
+        with:
+          url: https://crate-starter.EXAMPLE.com
+          name: ${{ inputs.name }}
+          dry-run: ${{ inputs.dry-run }}
+          workflow: release.yml # the workflow that will publish the crate
+          environment: release # its GitHub environment, leave out if it has none
 ```
 
-Add `--environment NAME` if the workflow uses a GitHub environment. The command
-is a single file that needs only Node, so it can be copied elsewhere.
+Then start it by hand, on GitHub or with `gh`:
 
-If it stops halfway, run the same command again. It goes on where it stopped.
+```sh
+gh workflow run new-crate.yml -f name=my-crate -f dry-run=true
+```
+
+If it stops halfway, start it again with the same values. It goes on where it
+stopped.
 
 The first real version must be higher than 0.0.0. crates.io doesn't allow crates
 that only hold a name for a long time, so ask for one when the real version is
@@ -37,7 +65,10 @@ near.
 ## What it refuses
 
 - A crate that exists, in any spelling (`my-crate`, `My_Crate`).
+- A request without a valid token from GitHub Actions that was made for the address of
+  this Worker.
 - A repository whose owner isn't in `ALLOWED_OWNERS`.
+- A workflow that wasn't started by hand (`workflow_dispatch`).
 - Invalid names, and more than `DAILY_LIMIT` new crates in 24 hours.
 
 It finishes a half-done crate only if it started that crate itself, the request
@@ -45,15 +76,14 @@ is the same, the crate still holds only the placeholder file it published, and
 nobody has added another publisher. After that it never touches the crate again.
 It has no request that changes or removes anything else.
 
-## What the secrets can do
+## Who can do what
 
-**The shared secret** can only ask for new crates. Somebody who has it can use up
-names in your crates.io account, up to the daily limit, and you would have to
-delete those crates by hand on crates.io. Each of those crates can only be published
-from a repository of an allowed owner, so anyone who can push to that repository
-can publish it. The secret can't change, publish or remove any other crate.
+**Anyone with write access to a repository of an allowed owner** can start such a
+workflow and ask for new crates, for that repository only. They can use up names in
+your crates.io account, up to the daily limit, and you would have to delete those
+crates by hand on crates.io. They can't change, publish or remove any other crate.
 
-**The crates.io token** is much stronger. It needs two scopes, and no smaller set
+**The crates.io token** in the Worker is much stronger. It needs two scopes, and no smaller set
 works:
 
 | Scope | Needed for |
@@ -164,16 +194,6 @@ asks for a value and doesn't show it.
 npx wrangler secret put CRATES_IO_TOKEN
 ```
 
-For the shared secret, first make a random value:
-
-```sh
-openssl rand -hex 32
-```
-
-```sh
-npx wrangler secret put AGENT_SECRET
-```
-
 The allowed GitHub owners, separated by commas. They aren't secret, but stored
 this way a change to this repository can't change them:
 
@@ -181,13 +201,8 @@ this way a change to this repository can't change them:
 npx wrangler secret put ALLOWED_OWNERS
 ```
 
-**6. Try it.** On a computer with agents, set `CRATE_STARTER_URL` and
-`CRATE_STARTER_SECRET`, then run this with a free name and a real repository. It
-changes nothing:
-
-```sh
-bin/new-crate some-free-name --repo OWNER/NAME --workflow release.yml --dry-run
-```
+**6. Try it.** Add the workflow from [Use](#use) to a repository and start it with a
+free name and `dry-run` on. It changes nothing.
 
 A dry run doesn't use the crates.io token. Only the first real crate shows that
 the token works.
@@ -200,14 +215,9 @@ the changes themselves. Read those before you confirm. If
 `package-lock.json` changed, look at that too: it decides which `wrangler` runs
 while you are signed in.
 
-## Replace a leaked secret
+## Replace a leaked token
 
-**The shared secret:** make a new value with `openssl rand -hex 32`, store it with
-`npx wrangler secret put AGENT_SECRET`, and give it to the computers that use it.
-The old one stops working at once. Then look for crates you don't know at
-<https://crates.io/me/crates>.
-
-**The crates.io token:** revoke it first, at <https://crates.io/settings/tokens>.
+Revoke the crates.io token first, at <https://crates.io/settings/tokens>.
 Then look at the trusted publishers of your crates and remove any that you don't
 know. crates.io also sends an email for every publisher that is added. At the end
 make a new token as in step 4 and store it with
@@ -227,8 +237,8 @@ all the stored settings may have been replaced, so do this in order:
    API Key too. Then check the account's members and API tokens for any that you don't
    know, and make [the list](#who-can-reach-the-token) true again.
 3. Run `./deploy`, so that the code is yours again.
-4. Only then store all three settings again, as in steps 4 and 5 of the setup: a new
-   `CRATES_IO_TOKEN`, a new `AGENT_SECRET` and `ALLOWED_OWNERS`.
+4. Only then store both settings again, as in steps 4 and 5 of the setup: a new
+   `CRATES_IO_TOKEN` and `ALLOWED_OWNERS`.
 
 ## Settings and logs
 
