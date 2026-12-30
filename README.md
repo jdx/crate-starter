@@ -4,6 +4,11 @@ A small Cloudflare Worker that creates a new crate on crates.io and sets up
 trusted publishing for it. Computers that run coding agents then need no
 crates.io token.
 
+> **Don't store the crates.io token before the Cloudflare account is locked
+> down.** Until then anyone who can change Workers in the account, agents
+> included, could replace this Worker and misuse the token. See
+> [Lock down the account first](#lock-down-the-account-first).
+
 crates.io only lets you set up trusted publishing for a crate that exists. For
 one request the Worker therefore
 
@@ -61,18 +66,39 @@ Without `publish-update`, crates.io itself refuses a new version of a crate that
 exists. But `trusted-publishing` counts for all your crates: somebody with this
 token could add their own repository as a publisher of any of them. crates.io
 can't limit a token to crates that don't exist yet. That is why the token lives
-only in this Worker, in an account that agents can't reach.
+only in this Worker, and why nobody but you may be able to change the Worker.
+
+## Lock down the account first
+
+Cloudflare doesn't show a stored secret again, but the Worker's code can read it.
+So whoever can replace the code can get the token. Cloudflare's documentation
+describes no way to limit the permission to edit Workers to a single Worker
+(checked in December 2026). Any key that can deploy another Worker in this account
+must therefore be treated as able to replace this one.
+
+Before you go on, make sure that all of this is true:
+
+- Agents have only read access to Cloudflare. This includes connectors, and
+  `wrangler` sign-ins and API tokens on the computers they use.
+- No browser that agents can control is signed in to Cloudflare.
+- No API token or deploy key outside your laptop can edit Workers in this account.
+  Look at your own API tokens, the account's API tokens and the secrets of GitHub
+  repositories. Remove the permission, or move those Workers to another account.
+- No Global API Key is stored on a computer that agents use or in GitHub.
+- No other member of the account can edit Workers, or manage members or API tokens.
+
+This has to stay true for as long as the token is stored. If you later need a key
+that can edit Workers in this account, revoke the crates.io token first.
 
 ## Set it up
 
-Do all of this on a laptop where no agents run. You need Git and Node 22.19 or
-later.
+Do all of this by hand on a laptop where no agents run. You need Git and Node
+22.19 or later. Don't set up automatic deploys, and don't store a Cloudflare token
+for this Worker anywhere.
 
-**1. Create the Cloudflare account.** Make a new account with its own email
-address or alias, its own long password and a passkey or security key. Don't
-invite other accounts, and create no API tokens. Never sign in to it in a browser
-that agents can control. The free plan is enough. Open **Workers & Pages** once
-and choose a `workers.dev` name.
+**1. Check the lockdown.** Go through
+[the list above](#lock-down-the-account-first). Stop here if one point isn't true
+yet. Don't deploy early either: the code should come from you after the lockdown.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
@@ -88,7 +114,7 @@ npx wrangler login
 npx wrangler whoami
 ```
 
-The last command must show the new account and no other.
+The last command shows the account that the Worker goes to.
 
 **3. Read the code and deploy it.** Read `src/worker.js` and `wrangler.json`:
 nothing else is uploaded. Then run:
@@ -99,19 +125,20 @@ nothing else is uploaded. Then run:
 
 It shows the exact commit, asks you to type its short id, and refuses uncommitted
 changes. Note the address that it prints. The Worker refuses every request until
-the next step is done.
+step 5 is done.
 
 **4. Make the crates.io token.** Open <https://crates.io/settings/tokens/new>:
 
 - Name: `crate-starter`
-- Expiration: 365 days, or less if you don't mind repeating this step
+- Expiration: 90 days, or longer if you don't want to repeat this step so often
 - Scopes: only `publish-new` and `trusted-publishing`
 - Crates: leave empty
 
 Your crates.io account needs a verified email address. Keep the page open, since
 the token is shown only once.
 
-**5. Store the settings.** Each command asks for a value and doesn't show it.
+**5. Store the settings.** Do this right after the deploy in step 3. Each command
+asks for a value and doesn't show it.
 
 ```sh
 npx wrangler secret put CRATES_IO_TOKEN
@@ -173,8 +200,10 @@ know. crates.io also sends an email for every publisher that is added. At the en
 make a new token as in step 4 and store it with
 `npx wrangler secret put CRATES_IO_TOKEN`.
 
-**The Cloudflare account:** revoke the crates.io token first, then change the
-password, end all sessions and check the account's members and API tokens.
+**A key that can edit Workers in this account, or the account itself:** treat the
+crates.io token as leaked and revoke it first. Then revoke the key, or change the
+password and end all sessions. Check the account's members and API tokens, run
+`./deploy` again from the laptop, and only then store new secrets.
 
 ## Settings and logs
 
