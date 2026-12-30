@@ -89,7 +89,8 @@ their own Worker:
   repositories, are account API tokens with the scope **Specified Workers** and the
   role `Editor`, for only the Workers that they deploy. See
   [Cloudflare's documentation](https://developers.cloudflare.com/workers/authorization/workers/).
-  Replace older tokens that can edit all Workers, and revoke them.
+- **No other API token** can edit all Workers, whatever it was made for. That counts
+  for your own tokens and for the account's.
 
 Keep it that way for as long as the token is stored. If agents or a deploy key need
 write access to all Workers later, revoke the crates.io token first. A key that
@@ -104,9 +105,12 @@ tokens, can reach the token too.
 Do this on the trusted laptop. You need Git and Node 22.19 or later. Don't set up
 automatic deploys, and don't store a Cloudflare token for this Worker in GitHub.
 
-**1. Limit the access.** Make agents read-only and scope the deploy keys, as in
-[the list above](#who-can-reach-the-token), before you store the crates.io token in
-step 5.
+**1. Limit the access.** Do this before you store the crates.io token in step 5. Make
+agents read-only and scope the deploy keys, as in
+[the list above](#who-can-reach-the-token). Then go through
+[your own API tokens](https://dash.cloudflare.com/profile/api-tokens) and
+[the account's](https://dash.cloudflare.com/?to=/:account/api-tokens), and revoke or
+scope every token that can edit all Workers.
 
 **2. Get the code and sign in.** Clone this repository, open its folder and run:
 
