@@ -85,6 +85,10 @@ async function callingRepository(request, env) {
   if (claims.event_name !== "workflow_dispatch") {
     throw new Refusal(403, "the workflow must be started by hand (workflow_dispatch)");
   }
+  // Another workflow, perhaps one that outsiders can trigger, starts it as a bot.
+  if (typeof claims.actor !== "string" || claims.actor === "" || claims.actor.endsWith("[bot]")) {
+    throw new Refusal(403, "the workflow must be started by a person, not by a bot");
+  }
   // These end up in URLs and in a Cargo.toml, like the fields of the request.
   const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(claims.repository);
   if (!match || match[2] === "." || match[2] === "..") throw new Refusal(403, "unexpected repository name");
@@ -345,7 +349,10 @@ export class Starter extends DurableObject {
 }
 
 function sameRequest(a, b) {
-  return ["name", "owner", "repo", "workflow", "environment"].every((field) => a[field] === b[field]);
+  // GitHub doesn't tell upper and lower case apart in these two, and a
+  // repository can be renamed to another spelling.
+  const sameRepository = ["owner", "repo"].every((field) => a[field].toLowerCase() === b[field].toLowerCase());
+  return sameRepository && ["name", "workflow", "environment"].every((field) => a[field] === b[field]);
 }
 
 /** True if the crate holds exactly the one file that this Worker published. */

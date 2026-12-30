@@ -142,6 +142,9 @@ test("needs a workflow that was started by hand", async (t) => {
   for (const event_name of ["push", "pull_request", "pull_request_target", "issue_comment", "dynamic", undefined]) {
     assert.equal((await send(wanted, { claims: { event_name } })).status, 403, event_name);
   }
+  for (const actor of ["github-actions[bot]", "some-app[bot]", "", undefined]) {
+    assert.equal((await send(wanted, { claims: { actor } })).status, 403, actor);
+  }
   assert.deepEqual(fake.calls, []);
 });
 
@@ -260,6 +263,16 @@ test("doesn't finish a half-done crate with other values", async (t) => {
   }
   assert.equal((await send(wanted, { claims: { repository: "good-owner/other" } })).status, 409);
   assert.deepEqual(fake.changes, before);
+});
+
+test("goes on when the repository is spelled in another case", async (t) => {
+  const { fake, send } = await setup(t);
+  fake.failures.add = "refuse";
+  await send(wanted);
+  const claims = { repository: "Good-Owner/Some.Repo" };
+  assert.match((await send(wanted, { claims })).message, /finished/);
+  assert.match((await send(wanted, { claims })).message, /nothing to do/);
+  assert.equal(fake.crates.get("new-crate").configs.length, 1);
 });
 
 test("doesn't touch somebody else's crate after a lost publish", async (t) => {
